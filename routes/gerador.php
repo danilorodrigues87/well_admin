@@ -75,6 +75,27 @@ $obRouter->post('/gerador/agendamentos', [
     },
 ]);
 
+$obRouter->get('/gerador/relatorio', [
+    'middlewares' => $geradorAuth,
+    function ($request) {
+        return new Response(200, Gerador\Relatorio::index($request));
+    },
+]);
+
+$obRouter->get('/gerador/relatorio/csv', [
+    'middlewares' => $geradorAuth,
+    function ($request) {
+        return Gerador\Relatorio::csv($request);
+    },
+]);
+
+$obRouter->get('/gerador/relatorio/pdf', [
+    'middlewares' => $geradorAuth,
+    function ($request) {
+        return Gerador\Relatorio::pdf($request);
+    },
+]);
+
 $obRouter->get('/gerador/coletas', [
     'middlewares' => $geradorAuth,
     function ($request) {

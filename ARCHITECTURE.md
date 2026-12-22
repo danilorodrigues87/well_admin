@@ -200,6 +200,7 @@ Doc: `docs/INTER.md`. Smoke: `php database/scripts/inter_smoke_token.php`.
 /gerador/login              — sessão PHP (cliente_usuarios)
 /gerador                    — dashboard (coletas + boletos)
 /gerador/coletas            — listagem e MTR (somente do cliente logado)
+/gerador/relatorio          — resíduos da própria empresa, com PDF e planilha
 /gerador/boletos            — cobranças Inter do cliente
 
 /api/v1/gerador/login       — JWT tipo=gerador
@@ -414,3 +415,4 @@ Ordem, quando retomar: cadastro legal do estabelecimento e do funcionário, livr
 | 2026-11-26 | Menu: Coletas / MTR, Certificados e Coletas por cliente destacam só o item da tela aberta. O acesso continua no módulo coletas |
 | 2026-11-26 | Coletas por cliente: resumo do período e detalhe mensal com classificação do resíduo, kg e toneladas |
 | 2026-11-26 | A página virou Resíduos gerados (`/painel/coletas/residuos`). Padrão: todos os clientes, todos os resíduos e o mês atual. A tabela lista cada empresa e o total em kg |
+| 2026-12-22 | Portal gerador: Relatório (`/gerador/relatorio`) com resumo por resíduo, detalhe mensal, classificação, kg e toneladas. PDF e planilha só da empresa logada |

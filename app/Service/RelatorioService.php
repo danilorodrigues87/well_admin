@@ -197,6 +197,144 @@ class RelatorioService
         ];
     }
 
+    /**
+     * Detalhe de um cliente: mês, resíduo, classificação, coletas e kg.
+     *
+     * @param array{modo?:string,competencia?:string,competencia_ini?:string,competencia_fim?:string,ano?:string,tipo_residuo_id?:int} $filtros
+     * @return array{ok:bool,message:string,rows:array<int,array<string,mixed>>,total_kg:float,total_coletas:int,inicio:string,fim:string}
+     */
+    public static function detalheGerador(int $clienteId, int $operadoraId, array $filtros): array
+    {
+        $vazio = [
+            'ok' => false,
+            'message' => '',
+            'rows' => [],
+            'total_kg' => 0.0,
+            'total_coletas' => 0,
+            'inicio' => '',
+            'fim' => '',
+        ];
+        if ($clienteId <= 0 || $operadoraId <= 0) {
+            $vazio['message'] = 'Cliente não identificado.';
+
+            return $vazio;
+        }
+
+        $periodo = self::periodoCliente($filtros);
+        if (!$periodo['ok']) {
+            $vazio['message'] = $periodo['message'];
+
+            return $vazio;
+        }
+
+        $tipoId = (int)($filtros['tipo_residuo_id'] ?? 0);
+        $where = "c.operadora_id = ? AND c.cliente_id = ? AND c.status = 'finalizada'
+               AND c.data_coleta BETWEEN ? AND ? AND ci.unidade = 'kg'";
+        $params = [$operadoraId, $clienteId, $periodo['inicio'], $periodo['fim']];
+        if ($tipoId > 0) {
+            $where .= ' AND ci.tipo_residuo_id = ?';
+            $params[] = $tipoId;
+        }
+
+        $db = new Database();
+        $rows = $db->execute(
+            'SELECT DATE_FORMAT(c.data_coleta, \'%Y-%m\') AS competencia,
+                    COALESCE(tr.nome, ci.nome) AS tipo_nome,
+                    COALESCE(NULLIF(rc.nome, \'\'), NULLIF(ci.classe_nome, \'\'), \'\') AS classe_nome,
+                    COALESCE(NULLIF(rg.codigo, \'\'), NULLIF(ci.grupo_codigo, \'\'), \'\') AS grupo_codigo,
+                    COUNT(DISTINCT c.id) AS coletas,
+                    COALESCE(SUM(ci.quantidade), 0) AS kg
+             FROM coletas c
+             INNER JOIN coleta_itens ci ON ci.coleta_id = c.id
+             LEFT JOIN tipos_residuos tr ON tr.id = ci.tipo_residuo_id
+             LEFT JOIN residuo_classes rc ON rc.id = tr.classe_id
+             LEFT JOIN residuo_grupos rg ON rg.id = tr.grupo_id
+             WHERE '.$where.'
+             GROUP BY DATE_FORMAT(c.data_coleta, \'%Y-%m\'),
+                      COALESCE(tr.nome, ci.nome),
+                      COALESCE(NULLIF(rc.nome, \'\'), NULLIF(ci.classe_nome, \'\'), \'\'),
+                      COALESCE(NULLIF(rg.codigo, \'\'), NULLIF(ci.grupo_codigo, \'\'), \'\')
+             ORDER BY competencia ASC, tipo_nome ASC',
+            $params
+        )->fetchAll(PDO::FETCH_ASSOC);
+
+        $totalColetas = (int)$db->execute(
+            'SELECT COUNT(DISTINCT c.id) AS qtd
+             FROM coletas c
+             INNER JOIN coleta_itens ci ON ci.coleta_id = c.id
+             WHERE '.$where,
+            $params
+        )->fetch(PDO::FETCH_ASSOC)['qtd'];
+
+        $totalKg = 0.0;
+        foreach ($rows as $row) {
+            $totalKg += (float)$row['kg'];
+        }
+
+        return [
+            'ok' => true,
+            'message' => '',
+            'rows' => $rows,
+            'total_kg' => $totalKg,
+            'total_coletas' => $totalColetas,
+            'inicio' => $periodo['inicio'],
+            'fim' => $periodo['fim'],
+        ];
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public static function resumoGerador(array $rows): array
+    {
+        $agrupado = [];
+        foreach ($rows as $row) {
+            $chave = (string)$row['tipo_nome'].'|'.(string)($row['classe_nome'] ?? '').'|'.(string)($row['grupo_codigo'] ?? '');
+            if (!isset($agrupado[$chave])) {
+                $agrupado[$chave] = $row;
+                $agrupado[$chave]['kg'] = 0.0;
+                $agrupado[$chave]['coletas'] = 0;
+            }
+            $agrupado[$chave]['kg'] += (float)$row['kg'];
+            $agrupado[$chave]['coletas'] += (int)$row['coletas'];
+        }
+
+        return array_values($agrupado);
+    }
+
+    public static function csvDetalheGerador(array $result): string
+    {
+        $out = fopen('php://temp', 'r+');
+        if ($out === false) {
+            return '';
+        }
+
+        fputcsv($out, ['Mês', 'Resíduo', 'Classificação', 'Coletas', 'Kg', 'Toneladas'], ';');
+        foreach ($result['rows'] as $row) {
+            $kg = (float)($row['kg'] ?? 0);
+            fputcsv($out, [
+                self::mesExibicao((string)($row['competencia'] ?? '')),
+                $row['tipo_nome'] ?? '',
+                self::classificacaoExibicao((string)($row['classe_nome'] ?? ''), (string)($row['grupo_codigo'] ?? '')),
+                $row['coletas'] ?? 0,
+                number_format($kg, 3, ',', ''),
+                number_format($kg / 1000, 3, ',', ''),
+            ], ';');
+        }
+        $totalKg = (float)($result['total_kg'] ?? 0);
+        fputcsv($out, [
+            'Total',
+            '',
+            '',
+            $result['total_coletas'] ?? 0,
+            number_format($totalKg, 3, ',', ''),
+            number_format($totalKg / 1000, 3, ',', ''),
+        ], ';');
+        rewind($out);
+        $csv = stream_get_contents($out);
+        fclose($out);
+
+        return $csv !== false ? $csv : '';
+    }
+
     /** @return array{ok:bool,message:string,inicio?:string,fim?:string} */
     public static function periodoCliente(array $filtros): array
     {
@@ -281,6 +419,24 @@ class RelatorioService
         $texto = number_format($kg, $inteiro ? 0 : 3, ',', '.');
 
         return $texto.' kg';
+    }
+
+    public static function classificacaoExibicao(string $classe, string $grupo): string
+    {
+        $classe = trim($classe);
+        $grupo = trim($grupo);
+        $curta = $classe;
+        if (preg_match('/^Classe\s+(.+)$/u', $classe, $m)) {
+            $curta = trim($m[1]);
+        }
+        if ($grupo !== '' && $curta !== '' && !preg_match('/(?:^|\s)'.preg_quote($grupo, '/').'(?:$|\s)/u', $curta)) {
+            $curta = str_contains($curta, '—') ? $curta.' ('.$grupo.')' : $curta.' '.$grupo;
+        }
+        if ($curta === '' && $grupo !== '') {
+            $curta = $grupo;
+        }
+
+        return $curta !== '' ? $curta : '—';
     }
 
     public static function mesExibicao(string $competencia): string
